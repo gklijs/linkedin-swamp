@@ -62,7 +62,7 @@ swamp behavior run linkedin checkTokenExpiry --input warnDays=7
 | ------------------- | ------------------------------------------------------------ |
 | `preview`           | Show what `publish` would send                               |
 | `publish`           | Post text, optionally with one image (`imageBase64`)         |
-| `comment`           | Comment on a post                                            |
+| `comment`           | Comment on a post (needs Community Management API access)    |
 | `delete`            | Delete a post                                                |
 | `list`              | Read posts back by URN, if your app's access level allows it |
 | `checkPosts`        | Anonymously check that posts are still publicly reachable    |
@@ -73,7 +73,22 @@ swamp behavior run linkedin checkTokenExpiry --input warnDays=7
 Posts are `PUBLIC` by default; pass `visibility=CONNECTIONS` to limit them.
 
 `checkPosts` skips posts removed with `delete`, and counts connections-only
-posts as unverified, because an anonymous request cannot see them.
+posts as unverified, because an anonymous request cannot see them. A post
+removed in another way may also show up as unverified rather than as a warning:
+LinkedIn can answer with a sign-up page instead of "not found".
+
+### Commenting needs more access
+
+`comment` does **not** work with the setup above. LinkedIn refuses it with HTTP
+403 (`Not enough permissions to access: partnerApiSocialActions.CREATE`).
+Everything else in this README can be set up without it.
+
+According to LinkedIn's documentation, commenting needs the
+`w_member_social_feed` permission from the
+[Community Management API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management-app-review),
+which is only available to registered legal organizations for commercial use,
+after a review. If you get it, use a token from that app. `comment` has never
+succeeded in testing, as we do not have this access.
 
 ### Never post twice
 
@@ -134,17 +149,18 @@ LinkedIn retires API versions after about a year. When `publish` fails with
 
 ## What has been tried against LinkedIn
 
-A public text post (with parentheses, a link and hashtags) and its deletion were
-run against LinkedIn with API version `202611`. Image upload, comments,
-connections-only posts and `reconcileDelivery` are covered by tests with a faked
-API only.
+With API version `202611`, these were run against LinkedIn: a public text post
+(with parentheses, a link and hashtags), a public post with a PNG image from
+`imagePath` that was then seen on its public page, and deletion of both. The
+token checks (`checkTokenExpiry`, `whoami`) and `checkPosts` have also been run
+live.
 
-Two limits to expect, going by LinkedIn's documentation:
+Connections-only posts, JPEG and GIF uploads and `reconcileDelivery` are covered
+by tests with a faked API only.
 
-- A `w_member_social` token cannot read an image's processing status, so
-  `publish` with an image may wait about ten seconds and then post anyway.
-- The comments documentation names the permission `w_member_social_feed`, so
-  `comment` may be refused (HTTP 403) for your app.
+`comment` was tried with a `w_member_social` token and refused, see
+[Commenting needs more access](#commenting-needs-more-access). A successful
+comment is covered by tests with a faked API only.
 
 ## Data and privacy
 

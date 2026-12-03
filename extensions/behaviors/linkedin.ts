@@ -913,8 +913,11 @@ async function comment(
 
   if (!resp.ok) {
     if (resp.status >= 400 && resp.status < 500) await record("failed");
+    const hint = resp.status === 403
+      ? " -- commenting needs LinkedIn's Community Management API (w_member_social_feed)"
+      : "";
     throw new Error(
-      `LinkedIn API error (HTTP ${resp.status}): ${await resp.text()}`,
+      `LinkedIn API error (HTTP ${resp.status}): ${await resp.text()}${hint}`,
     );
   }
 
@@ -1007,11 +1010,13 @@ export async function publicPostStatus(
     );
     await response.body?.cancel();
     if (response.status === 200) {
-      return /\/(authwall|login|checkpoint)/.test(
+      // A post that cannot be shown is redirected elsewhere (sign-up, login,
+      // bot check) with a 200, so only a post address counts.
+      return /^\/(feed\/update|posts)\//.test(
           new URL(response.url || "https://www.linkedin.com").pathname,
         )
-        ? "unavailable"
-        : "reachable";
+        ? "reachable"
+        : "unavailable";
     }
     if (response.status === 404 || response.status === 410) return "missing";
     return "unavailable";
@@ -1418,7 +1423,7 @@ export const model = {
     },
     comment: {
       description:
-        "Post a plain-text comment on a LinkedIn post on behalf of the authenticated member.",
+        "Post a plain-text comment on a LinkedIn post. Needs Community Management API access (w_member_social_feed); a 'Share on LinkedIn' app is refused with HTTP 403.",
       arguments: CommentArgsSchema,
       execute: comment,
     },

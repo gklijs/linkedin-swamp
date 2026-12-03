@@ -23,6 +23,10 @@ or enable a publishing step without that approval.
 
 Ask before `comment` and `delete` too.
 
+`comment` needs LinkedIn's Community Management API (`w_member_social_feed`),
+which only registered organizations can get. Do not offer it unless the user says
+their app has that access.
+
 ## When a send fails
 
 - **A clear rejection (HTTP 4xx):** fix the cause, then publish again with the
@@ -43,6 +47,10 @@ look at the post, then run `reconcileDelivery` with `kind=comment` and what they
 saw: `confirmedPublished=true` or `confirmedAbsent=true`.
 
 ## Reading results
+
+HTTP 403 from `comment` (`partnerApiSocialActions.CREATE`) means the app lacks
+Community Management API access. Nothing was posted. Do not retry; tell the user,
+and offer the text for them to post by hand.
 
 HTTP 403 from `list` or from reading a post back is normal for apps without
 restricted read access. It does not mean the post failed. `checkPosts` makes an

@@ -156,7 +156,10 @@ Deno.test("checkTokenExpiry requires client credentials", async () => {
 });
 
 Deno.test("the public check alerts only on a confirmed missing post", async () => {
-  const reply = (status: number, url = "https://www.linkedin.com/feed/") =>
+  const reply = (
+    status: number,
+    url = "https://www.linkedin.com/feed/update/x/",
+  ) =>
     (() =>
       Promise.resolve(
         Object.defineProperty(new Response("", { status }), "url", {
@@ -167,6 +170,14 @@ Deno.test("the public check alerts only on a confirmed missing post", async () =
   assert.equal(await publicPostStatus(urn, reply(200)), "reachable");
   assert.equal(await publicPostStatus(urn, reply(404)), "missing");
   assert.equal(await publicPostStatus(urn, reply(999)), "unavailable");
+  // Seen live for a deleted post.
+  assert.equal(
+    await publicPostStatus(
+      urn,
+      reply(200, "https://www.linkedin.com/signup/cold-join?x=1"),
+    ),
+    "unavailable",
+  );
   assert.equal(
     await publicPostStatus(
       urn,
@@ -719,7 +730,7 @@ Deno.test("a rejected comment records nothing but a failed receipt", async () =>
     await assert.rejects(
       () =>
         model.methods.comment.execute(commentArgs({ deliveryKey: "k" }), ctx),
-      /HTTP 403/,
+      /HTTP 403.*Community Management API/,
     );
   });
   assert.deepEqual([...records.keys()], ["delivery_comment-k"]);

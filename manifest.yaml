@@ -1,7 +1,7 @@
 manifestVersion: 1
 name: "@gklijs/linkedin"
 version: "2026.12.03.1"
-description: "Publish, comment on, look up and delete LinkedIn posts as yourself, with duplicate-safe delivery and a warning before the access token expires."
+description: "Publish, look up and delete LinkedIn posts as yourself, with duplicate-safe delivery and a warning before the access token expires. Commenting needs Community Management API access."
 repository: "https://github.com/gklijs/linkedin-swamp"
 license: MIT
 behaviors:
