@@ -1,0 +1,41 @@
+name: linkedin-api-version
+
+# Opens an issue when LinkedIn publishes an API version newer than the
+# extension's default. One issue per version, also if it was closed.
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Compare the default apiVersion with LinkedIn's newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          page=https://learn.microsoft.com/en-us/linkedin/marketing/versioning
+          # The page redirects to ?view=li-lms-<newest version>.
+          url="$(curl -fsSL --retry 3 --max-time 30 -o /dev/null -w '%{url_effective}' "$page")"
+          latest="$(sed -nE 's/.*view=li-lms-(20[0-9]{2})-([0-9]{2}).*/\1\2/p' <<<"$url")"
+          current="$(grep -A1 'apiVersion: z.string().default' extensions/behaviors/linkedin.ts | grep -oE '20[0-9]{4}' | head -1)"
+          if [ -z "$latest" ] || [ -z "$current" ]; then
+            echo "::error::Could not read a version (latest='$latest', current='$current', url=$url)"
+            exit 1
+          fi
+          echo "default=$current newest=$latest"
+          [ "$latest" -gt "$current" ] || exit 0
+
+          title="LinkedIn API version $latest is available"
+          existing="$(gh issue list --state all --limit 200 --json title --jq '.[].title')"
+          if grep -qxF "$title" <<<"$existing"; then
+            exit 0
+          fi
+          gh issue create --title "$title" --body "The default \`apiVersion\` is \`$current\`; LinkedIn's newest is \`$latest\`. Check the [versioning notes]($page) for breaking changes, update the default, test, and publish a release."

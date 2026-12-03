@@ -1,0 +1,4 @@
+version: 1
+accept:
+  - rule: behavior-spelling
+    reason: "Targets the current swamp release; the behavior spelling is the current convention."

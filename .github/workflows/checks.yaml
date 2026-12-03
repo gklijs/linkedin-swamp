@@ -1,0 +1,41 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - run: deno fmt --check extensions/ README.md
+      - run: deno lint --rules-exclude=no-import-prefix extensions/
+      - run: deno task check
+      - run: deno task test
+      # Every swamp command needs an account, so this is skipped without the
+      # secrets, for example on pull requests from forks and from Dependabot.
+      - name: Check the extension with swamp
+        env:
+          SWAMP_API_KEY: ${{ secrets.SWAMP_API_KEY }}
+          SWAMP_SIGNIN_TOKEN: ${{ secrets.SWAMP_SIGNIN_TOKEN }}
+        run: |
+          if [ -z "$SWAMP_API_KEY" ] || [ -z "$SWAMP_SIGNIN_TOKEN" ]; then
+            echo "::warning::Swamp checks skipped: set SWAMP_API_KEY and SWAMP_SIGNIN_TOKEN."
+            exit 0
+          fi
+          SWAMP_VERSION="$(grep '^swampVersion:' .swamp.yaml | awk '{print $2}')"
+          curl -fsSL https://swamp-club.com/install.sh | sh -s -- -V "$SWAMP_VERSION"
+          swamp="$HOME/.swamp/bin/swamp"
+          "$swamp" extension fmt manifest.yaml --check
+          "$swamp" workflow validate @gklijs/linkedin-token-check
+          "$swamp" extension quality manifest.yaml
