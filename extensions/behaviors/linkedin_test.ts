@@ -16,7 +16,7 @@ function context(globalArgs: Record<string, unknown> = {}) {
       authorUrn: "urn:li:person:test",
       ...globalArgs,
     }),
-    logger: { info: () => {} },
+    logger: { info: () => {}, warning: () => {} },
     readResource: (name: string) => Promise.resolve(records.get(name) ?? null),
     writeResource: (spec: string, name: string, data: unknown) => {
       records.set(name, data as Record<string, unknown>);
@@ -653,4 +653,141 @@ Deno.test("post and comment records cannot take each other's names", () => {
       instanceName: "post-k",
     })
   );
+});
+
+const commentArgs = (args: Record<string, unknown> = {}) =>
+  model.methods.comment.arguments.parse({
+    postUrn: "urn:li:share:1",
+    text: "Nice",
+    ...args,
+  });
+
+Deno.test("a comment delivery key does not comment twice", async () => {
+  const { records, ctx } = context();
+  let sent = 0;
+  await withFetch(() => {
+    sent++;
+    return created();
+  }, async () => {
+    const args = commentArgs({ deliveryKey: "k" });
+    await model.methods.comment.execute(args, ctx);
+    await model.methods.comment.execute(args, ctx);
+    await assert.rejects(
+      () =>
+        model.methods.comment.execute(
+          commentArgs({ deliveryKey: "k", text: "Other" }),
+          ctx,
+        ),
+      /different comment/,
+    );
+  });
+  assert.equal(sent, 1);
+  assert.equal(records.get("comment-k")!.commentId, "urn:li:share:1");
+});
+
+Deno.test("an uncertain comment needs reconciling before a retry", async () => {
+  const { records, ctx } = context();
+  const args = commentArgs({ deliveryKey: "k" });
+  const send = () => model.methods.comment.execute(args, ctx);
+  await withFetch(() => new Response("no", { status: 500 }), async () => {
+    await assert.rejects(send, /HTTP 500/);
+  });
+  await withFetch(() => assert.fail("no request expected"), async () => {
+    await assert.rejects(send, /outcome uncertain/);
+    await assert.rejects(
+      () =>
+        model.methods.reconcileDelivery.execute(
+          reconcile({ kind: "comment" }),
+          ctx,
+        ),
+      /confirmedPublished/,
+    );
+    await model.methods.reconcileDelivery.execute(
+      reconcile({ kind: "comment", confirmedAbsent: true }),
+      ctx,
+    );
+  });
+  await withFetch(created, async () => {
+    await send();
+  });
+  assert.equal(records.get("delivery_comment-k")!.status, "sent");
+});
+
+Deno.test("a rejected comment records nothing but a failed receipt", async () => {
+  const { records, ctx } = context();
+  await withFetch(() => new Response("no", { status: 403 }), async () => {
+    await assert.rejects(
+      () =>
+        model.methods.comment.execute(commentArgs({ deliveryKey: "k" }), ctx),
+      /HTTP 403/,
+    );
+  });
+  assert.deepEqual([...records.keys()], ["delivery_comment-k"]);
+  assert.equal(records.get("delivery_comment-k")!.status, "failed");
+});
+
+Deno.test("an image init or upload error stops the post", async () => {
+  const { records, ctx } = context();
+  const send = () =>
+    model.methods.publish.execute(
+      publishArgs({ text: "Pic", imageBase64: btoa("\xff\xd8\xff") }),
+      ctx,
+    );
+  const init = () =>
+    Response.json({
+      value: { uploadUrl: "https://upload.example/x", image: "urn:li:image:1" },
+    });
+  const cases: [(url: string) => Response, RegExp][] = [
+    [() => new Response("no", { status: 403 }), /image init error/],
+    [() => Response.json({}), /no upload URL/],
+    [
+      (url) =>
+        url.includes("initializeUpload")
+          ? init()
+          : new Response("no", { status: 500 }),
+      /image upload error/,
+    ],
+  ];
+  for (const [fake, expected] of cases) {
+    await withFetch((url) => {
+      assert.ok(!url.endsWith("/rest/posts"), "must not post");
+      return fake(url);
+    }, async () => {
+      await assert.rejects(send, expected);
+    });
+  }
+  assert.equal(records.size, 0);
+});
+
+Deno.test("an inactive token needs renewal, a failing check throws", async () => {
+  const { records, ctx } = context({ clientId: "id", clientSecret: "s" });
+  const check = () =>
+    model.methods.checkTokenExpiry.execute({ warnDays: 7 }, ctx);
+  await withFetch(() => Response.json({ active: false }), async () => {
+    await check();
+  });
+  assert.equal(records.get("tokenExpiry")!.needsRenewal, true);
+  await withFetch(() => new Response("no", { status: 401 }), async () => {
+    await assert.rejects(check, /HTTP 401/);
+  });
+});
+
+Deno.test("the pre-flight check blocks only a known inactive token", async () => {
+  const check = model.checks["token-active"].execute;
+  const { ctx } = context({ clientId: "id", clientSecret: "s" });
+  for (
+    const [reply, pass] of [
+      [() => Response.json({ active: false }), false],
+      [() => Response.json({ active: true }), true],
+      [() => new Response("no", { status: 500 }), true],
+      [() => assert.fail("network down"), true],
+    ] as [() => Response, boolean][]
+  ) {
+    await withFetch(reply, async () => {
+      assert.equal((await check(ctx)).pass, pass);
+    });
+  }
+  await withFetch(() => assert.fail("no request expected"), async () => {
+    assert.equal((await check(context().ctx)).pass, true);
+  });
 });

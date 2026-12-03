@@ -87,8 +87,14 @@ post; if any of those differ, it fails. If a send ended without a clear answer,
 - `postUrn=... confirmedPublished=true`: you checked it yourself;
 - `confirmedAbsent=true`: nothing was posted, so a retry is allowed.
 
-Only `publish` has this protection. If `comment` ends without a clear answer,
-check the post before retrying, or you may comment twice.
+`comment` takes a `deliveryKey` too. To settle an uncertain comment, look at the
+post, then run `reconcileDelivery` with `kind=comment` and either
+`confirmedPublished=true` or `confirmedAbsent=true`. Without a `deliveryKey`,
+neither method protects against sending twice.
+
+Before `publish`, `comment` and `delete`, the `token-active` pre-flight check
+stops the run if LinkedIn reports the token inactive. It needs `clientId` and
+`clientSecret`.
 
 ### Text
 

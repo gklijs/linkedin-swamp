@@ -38,8 +38,9 @@ Ask before `comment` and `delete` too.
 - **"already used for different ...":** the key belongs to another post. Find
   out whether the user wants a second post before choosing a new key.
 
-`comment` has no delivery key. After an uncertain comment, ask the user to look at
-the post before trying again.
+Give `comment` a `deliveryKey` too. After an uncertain comment, ask the user to
+look at the post, then run `reconcileDelivery` with `kind=comment` and what they
+saw: `confirmedPublished=true` or `confirmedAbsent=true`.
 
 ## Reading results
 

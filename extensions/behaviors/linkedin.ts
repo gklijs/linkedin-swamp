@@ -38,7 +38,10 @@ interface MethodContext {
     instanceName: string,
     version?: number,
   ) => Promise<Record<string, unknown> | null>;
-  logger: { info: (msg: string, props?: Record<string, unknown>) => void };
+  logger: {
+    info: (msg: string, props?: Record<string, unknown>) => void;
+    warning: (msg: string, props?: Record<string, unknown>) => void;
+  };
 }
 
 const MemberSchema = z.object({
@@ -124,7 +127,7 @@ const TokenExpirySchema = z.object({
  */
 const InstanceNameSchema = z.string().refine(
   (name) =>
-    !/^(delivery|deletion|restricted)-|^(member|whoami|tokenExpiry|list|postHealth|preview)$/
+    !/^(delivery|delivery_comment|deletion|restricted)-|^(member|whoami|tokenExpiry|list|postHealth|preview)$/
       .test(
         name,
       ),
@@ -183,6 +186,9 @@ const CommentArgsSchema = z.object({
   ),
   stripMarkdown: z.boolean().default(false).describe(
     "Remove markdown headings, emphasis and list markers first.",
+  ),
+  deliveryKey: z.string().regex(/^[a-zA-Z0-9-]+$/).optional().describe(
+    "Names this one comment, so that repeating the run does not comment twice.",
   ),
   instanceName: InstanceNameSchema.refine(
     (name) => !name.startsWith("post-"),
@@ -324,6 +330,7 @@ async function preview(
 ): Promise<
   { dataHandles: { spec: string; instance: string; name: string }[] }
 > {
+  ctx.logger.info("Preparing a preview");
   const { text, commentary, image, type } = await preparePost(args);
   const handle = await ctx.writeResource("preview", "preview", {
     text,
@@ -334,7 +341,7 @@ async function preview(
     imageAltText: image ? args.imageAltText ?? "" : "",
     previewedAt: new Date().toISOString(),
   });
-  ctx.logger.info(`Would publish: ${commentary}`);
+  ctx.logger.info("Would publish: {commentary}", { commentary });
   return { dataHandles: [handle] };
 }
 
@@ -379,8 +386,13 @@ async function uploadImage(
   }
   // deno-lint-ignore no-explicit-any
   const initJson: any = await initResp.json();
-  const uploadUrl: string = initJson.value.uploadUrl;
-  const imageUrn: string = initJson.value.image;
+  const uploadUrl: unknown = initJson?.value?.uploadUrl;
+  const imageUrn: unknown = initJson?.value?.image;
+  if (typeof uploadUrl !== "string" || typeof imageUrn !== "string") {
+    throw new Error(
+      "LinkedIn image init returned no upload URL or image URN; nothing was posted",
+    );
+  }
 
   const uploadResp = await fetch(uploadUrl, {
     method: "PUT",
@@ -417,8 +429,9 @@ async function uploadImage(
     }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  ctx.logger.info(
-    `Image ${imageUrn} hadn't confirmed AVAILABLE after 10s of polling -- posting anyway`,
+  ctx.logger.warning(
+    "Image {imageUrn} was not confirmed AVAILABLE, posting anyway",
+    { imageUrn },
   );
   return imageUrn;
 }
@@ -480,6 +493,7 @@ async function whoami(
   { dataHandles: { spec: string; instance: string; name: string }[] }
 > {
   const { accessToken, clientId, clientSecret } = ctx.globalArgs;
+  ctx.logger.info("Checking the access token");
   const userinfo = await fetch("https://api.linkedin.com/v2/userinfo", {
     headers: { "Authorization": `Bearer ${accessToken}` },
     signal: AbortSignal.timeout(15_000),
@@ -521,6 +535,9 @@ async function whoami(
     scopes,
     checkedAt: new Date().toISOString(),
   });
+  ctx.logger.info("Identity check answered HTTP {status}", {
+    status: userinfo.status,
+  });
   return { dataHandles: [handle] };
 }
 
@@ -540,6 +557,7 @@ async function checkTokenExpiry(
       "checkTokenExpiry needs clientId and clientSecret configured for token introspection",
     );
   }
+  ctx.logger.info("Reading the token expiry");
   const resp = await fetch(
     "https://www.linkedin.com/oauth/v2/introspectToken",
     {
@@ -579,7 +597,7 @@ async function checkTokenExpiry(
       expiresAt.substring(0, 10)
     }.`;
 
-  ctx.logger.info(detail);
+  ctx.logger.info("{detail}", { detail });
 
   const handle = await ctx.writeResource("tokenExpiry", "tokenExpiry", {
     active,
@@ -607,6 +625,7 @@ async function list(
 > {
   const { accessToken, apiVersion } = ctx.globalArgs;
 
+  ctx.logger.info("Looking up {count} posts", { count: args.postUrns.length });
   const posts = [];
   for (const postUrn of args.postUrns) {
     const resp = await fetch(
@@ -661,7 +680,7 @@ async function list(
   if (posts.every((post) => post.lifecycleState === "ERROR")) {
     throw new Error(`No post could be read: ${posts[0].commentary}`);
   }
-  ctx.logger.info(`Checked ${posts.length} LinkedIn posts by URN`);
+  ctx.logger.info("Looked up {count} posts", { count: posts.length });
 
   return { dataHandles: [handle] };
 }
@@ -673,6 +692,9 @@ async function publish(
   { dataHandles: { spec: string; instance: string; name: string }[] }
 > {
   const { accessToken, apiVersion } = ctx.globalArgs;
+  ctx.logger.info("Publishing with visibility {visibility}", {
+    visibility: args.visibility,
+  });
   const receiptName = args.deliveryKey ? `delivery-${args.deliveryKey}` : "";
   const receipt = receiptName ? await ctx.readResource?.(receiptName) : null;
   const { text, commentary, image } = await preparePost(args);
@@ -705,6 +727,9 @@ async function publish(
       postName,
       receipt.result,
     );
+    ctx.logger.info("{receiptName} was already sent, nothing posted", {
+      receiptName,
+    });
     return { dataHandles: [handle] };
   }
   if (receipt?.status === "sending") {
@@ -807,7 +832,7 @@ async function publish(
     );
   }
 
-  ctx.logger.info(`Published to LinkedIn: ${postUrl}`);
+  ctx.logger.info("Published to LinkedIn: {postUrl}", { postUrl });
 
   return { dataHandles: handles };
 }
@@ -820,8 +845,51 @@ async function comment(
 > {
   const { accessToken, apiVersion } = ctx.globalArgs;
   const text = prepareText(args.text, args.stripMarkdown);
+  ctx.logger.info("Commenting on {postUrn}", { postUrn: args.postUrn });
+  const commentName = args.instanceName ??
+    (args.deliveryKey
+      ? `comment-${args.deliveryKey}`
+      : `comment-${Date.now()}`);
+  const receiptName = args.deliveryKey
+    ? `delivery_comment-${args.deliveryKey}`
+    : "";
+  const receipt = receiptName ? await ctx.readResource?.(receiptName) : null;
+  const target = { postUrn: args.postUrn, expectedText: text };
+  if (receipt && receipt.status !== "failed") {
+    if (receipt.postUrn !== args.postUrn || receipt.expectedText !== text) {
+      throw new Error(
+        `${receiptName} was already used for a different comment; use a new deliveryKey`,
+      );
+    }
+    if (receipt.status === "sending") {
+      throw new Error(
+        "LinkedIn delivery outcome uncertain; check the post and reconcile before retrying " +
+          receiptName,
+      );
+    }
+    const handle = await ctx.writeResource("comment", commentName, {
+      postUrn: args.postUrn,
+      text,
+      commentId: receipt.commentId ?? "",
+      commentedAt: receipt.updatedAt,
+    });
+    ctx.logger.info("{receiptName} was already sent, nothing posted", {
+      receiptName,
+    });
+    return { dataHandles: [handle] };
+  }
   const authorUrn = await resolveAuthorUrn(accessToken, ctx);
 
+  const record = async (status: string, commentId = "") => {
+    if (!receiptName) return;
+    await ctx.writeResource("commentReceipt", receiptName, {
+      status,
+      ...target,
+      commentId,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+  await record("sending");
   const resp = await fetch(
     `https://api.linkedin.com/rest/socialActions/${
       encodeURIComponent(args.postUrn)
@@ -844,6 +912,7 @@ async function comment(
   );
 
   if (!resp.ok) {
+    if (resp.status >= 400 && resp.status < 500) await record("failed");
     throw new Error(
       `LinkedIn API error (HTTP ${resp.status}): ${await resp.text()}`,
     );
@@ -853,14 +922,18 @@ async function comment(
   // x-restli-id response header, not the JSON body.
   const commentId = resp.headers.get("x-restli-id") ?? "";
   const commentedAt = new Date().toISOString();
+  await record("sent", commentId);
 
   const handle = await ctx.writeResource(
     "comment",
-    args.instanceName ?? `comment-${Date.now()}`,
+    commentName,
     { postUrn: args.postUrn, text, commentId, commentedAt },
   );
 
-  ctx.logger.info(`Commented on LinkedIn post ${args.postUrn}: ${commentId}`);
+  ctx.logger.info("Commented on {postUrn}: {commentId}", {
+    postUrn: args.postUrn,
+    commentId,
+  });
 
   return { dataHandles: [handle] };
 }
@@ -873,6 +946,7 @@ async function deletePost(
 > {
   const { accessToken, apiVersion } = ctx.globalArgs;
 
+  ctx.logger.info("Deleting {postUrn}", { postUrn: args.postUrn });
   const resp = await fetch(
     `https://api.linkedin.com/rest/posts/${encodeURIComponent(args.postUrn)}`,
     {
@@ -902,7 +976,9 @@ async function deletePost(
     { postUrn: args.postUrn, deletedAt },
   );
 
-  ctx.logger.info(`Deleted LinkedIn post: ${args.postUrn}`);
+  ctx.logger.info("Deleted LinkedIn post {postUrn}", {
+    postUrn: args.postUrn,
+  });
 
   return { dataHandles: [handle] };
 }
@@ -943,6 +1019,45 @@ export async function publicPostStatus(
     return "unavailable";
   }
 }
+/**
+ * Pre-flight: stops a send early when LinkedIn says the token is inactive. It
+ * passes when that cannot be asked, so it never blocks on its own failure.
+ */
+async function tokenActive(
+  ctx: { globalArgs: GlobalArgs },
+): Promise<{ pass: boolean; errors?: string[] }> {
+  const { accessToken, clientId, clientSecret } = ctx.globalArgs;
+  if (!clientId || !clientSecret) return { pass: true };
+  try {
+    const response = await fetch(
+      "https://www.linkedin.com/oauth/v2/introspectToken",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          token: accessToken,
+        }),
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      return { pass: true };
+    }
+    if ((await response.json()).active !== false) return { pass: true };
+  } catch {
+    return { pass: true };
+  }
+  return {
+    pass: false,
+    errors: [
+      "The LinkedIn access token is no longer active; renew it first. Nothing was sent.",
+    ],
+  };
+}
+
 /** The `@gklijs/linkedin` behavior: publishing, verification and token checks. */
 export const model = {
   type: "@gklijs/linkedin" as const,
@@ -1003,6 +1118,19 @@ export const model = {
       lifetime: "infinite" as const,
       garbageCollection: 3,
     },
+    commentReceipt: {
+      description:
+        "Durable send intent and receipt for a comment with a deliveryKey",
+      schema: z.object({
+        status: z.enum(["sending", "failed", "sent"]),
+        postUrn: z.string(),
+        expectedText: z.string(),
+        commentId: z.string().default(""),
+        updatedAt: z.string(),
+      }),
+      lifetime: "infinite" as const,
+      garbageCollection: 3,
+    },
     member: {
       description:
         "Cached author URN resolved from the access token via the OpenID userinfo endpoint",
@@ -1053,6 +1181,15 @@ export const model = {
       garbageCollection: 5,
     },
   },
+  checks: {
+    "token-active": {
+      description:
+        "The access token is still active (needs clientId and clientSecret)",
+      labels: ["live"],
+      appliesTo: ["publish", "comment", "delete"],
+      execute: tokenActive,
+    },
+  },
   methods: {
     reconcileDelivery: {
       description:
@@ -1064,6 +1201,9 @@ export const model = {
           "You checked the post yourself; accept postUrn without reading it back",
         ),
         confirmedAbsent: z.boolean().default(false),
+        kind: z.enum(["post", "comment"]).default("post").describe(
+          "What the deliveryKey was used for",
+        ),
       }),
       execute: async (
         args: {
@@ -1071,10 +1211,18 @@ export const model = {
           postUrn?: string;
           confirmedPublished: boolean;
           confirmedAbsent: boolean;
+          kind: "post" | "comment";
         },
         ctx: MethodContext,
       ) => {
-        const name = "delivery-" + args.deliveryKey;
+        ctx.logger.info("Reconciling the {kind} delivery {deliveryKey}", {
+          kind: args.kind,
+          deliveryKey: args.deliveryKey,
+        });
+        const isComment = args.kind === "comment";
+        const spec = isComment ? "commentReceipt" : "deliveryReceipt";
+        const name = (isComment ? "delivery_comment-" : "delivery-") +
+          args.deliveryKey;
         const receipt = await ctx.readResource?.(name);
         if (!receipt) {
           throw new Error("No delivery receipt exists for this key");
@@ -1088,11 +1236,27 @@ export const model = {
               "Choose an existing post or confirm absence, not both",
             );
           }
-          const handle = await ctx.writeResource("deliveryReceipt", name, {
+          const handle = await ctx.writeResource(spec, name, {
             ...receipt,
             status: "failed",
             updatedAt: new Date().toISOString(),
           });
+          ctx.logger.info("{name} may be retried", { name });
+          return { dataHandles: [handle] };
+        }
+        if (isComment) {
+          // Comments are not read back: only your own check can settle it.
+          if (!args.confirmedPublished) {
+            throw new Error(
+              "Look at the post, then pass confirmedPublished=true or confirmedAbsent=true",
+            );
+          }
+          const handle = await ctx.writeResource(spec, name, {
+            ...receipt,
+            status: "sent",
+            updatedAt: new Date().toISOString(),
+          });
+          ctx.logger.info("{name} recorded as sent", { name });
           return { dataHandles: [handle] };
         }
         if (!args.postUrn) {
@@ -1169,6 +1333,7 @@ export const model = {
             ),
           );
         }
+        ctx.logger.info("{name} recorded as sent", { name });
         return { dataHandles: handles };
       },
     },
@@ -1181,6 +1346,9 @@ export const model = {
         ),
       }),
       execute: async (args: { postUrns: string[] }, ctx: MethodContext) => {
+        ctx.logger.info("Checking {count} posts", {
+          count: args.postUrns.length,
+        });
         const warnings: string[] = [];
         let unverified = 0;
         let deleted = 0;
@@ -1212,6 +1380,10 @@ export const model = {
             deleted,
           },
         );
+        ctx.logger.info("{missing} missing, {unverified} unverified", {
+          missing: warnings.length,
+          unverified,
+        });
         return { dataHandles: [handle] };
       },
     },
