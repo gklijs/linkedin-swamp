@@ -87,10 +87,6 @@ export function normalizePostUrn(input: string): string {
   return trimmed;
 }
 
-const AuthorUrnSchema = z.string().startsWith("urn:li:", {
-  message: "Expected a LinkedIn URN starting with 'urn:li:'",
-});
-
 const PostUrnSchema = z.string().refine(
   (value) => normalizePostUrn(value).startsWith("urn:li:"),
   {
@@ -103,7 +99,9 @@ const GlobalArgsSchema = z.object({
   accessToken: z.string().meta({ sensitive: true }).describe(
     "LinkedIn OAuth 2.0 access token for the member to post as (LinkedIn Developer app -> Auth tab -> 3-legged OAuth, 'Share on LinkedIn' product, w_member_social scope)",
   ),
-  authorUrn: AuthorUrnSchema.optional().describe(
+  authorUrn: z.string().startsWith("urn:li:", {
+    message: "Expected a LinkedIn URN starting with 'urn:li:'",
+  }).optional().describe(
     "Override for the member URN, e.g. 'urn:li:person:abc123'. Leave unset to auto-resolve from the token via the OpenID userinfo endpoint (requires openid+profile scope) -- only needed if that scope isn't granted on the token.",
   ),
   clientId: z.string().optional().describe(
@@ -1165,14 +1163,14 @@ async function list(
     }
   });
 
+  if (posts.every((post) => post.lifecycleState === "ERROR")) {
+    throw new Error(`No post could be read: ${posts[0].error}`);
+  }
+
   const handle = await ctx.writeResource("list", "list", {
     posts,
     checkedAt: new Date().toISOString(),
   });
-
-  if (posts.every((post) => post.lifecycleState === "ERROR")) {
-    throw new Error(`No post could be read: ${posts[0].error}`);
-  }
   ctx.logger.info("Looked up {count} posts", { count: posts.length });
 
   return { dataHandles: [handle] };
@@ -1951,12 +1949,17 @@ async function tokenActive(
 /** The `@gklijs/linkedin` behavior: publishing, editing, verification and token checks. */
 export const behavior = {
   type: "@gklijs/linkedin" as const,
-  version: "2026.12.03.1",
+  version: "2026.12.17.1",
   globalArguments: GlobalArgsSchema,
   upgrades: [
     {
       toVersion: "2026.12.03.1",
       description: "First published release; global arguments are unchanged.",
+      upgradeAttributes: (old: Record<string, unknown>) => old,
+    },
+    {
+      toVersion: "2026.12.17.1",
+      description: "Version bump; globalArguments fields are unchanged.",
       upgradeAttributes: (old: Record<string, unknown>) => old,
     },
   ],

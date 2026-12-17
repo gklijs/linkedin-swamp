@@ -1,7 +1,7 @@
 manifestVersion: 1
 name: "@gklijs/linkedin"
-version: "2026.12.03.1"
-description: "Publish, look up and delete LinkedIn posts as yourself, with duplicate-safe delivery and a warning before the access token expires. Commenting needs Community Management API access."
+version: "2026.12.17.1"
+description: "Publish, edit, look up and delete LinkedIn posts as yourself (text, images, document carousels, article cards, polls, reshares), with duplicate-safe delivery and token expiry checks. Commenting needs Community Management API access."
 repository: "https://github.com/gklijs/linkedin-swamp"
 license: MIT
 behaviors:
@@ -19,4 +19,4 @@ labels:
   - social
   - publishing
   - oauth
-releaseNotes: "Initial release."
+releaseNotes: "Added multi-image galleries (2-20 images), PDF/PPT/PPTX/DOC/DOCX document carousels, article link cards, polls, reshares, and in-place post editing (PARTIAL_UPDATE); accept /feed/update and /posts share URLs wherever post URNs are accepted; hardened delivery receipts, reconciliation, offline image/document/poll validation, markdown stripping, upload retries, scope checks, and parameterized warnDays on the token-check workflow."

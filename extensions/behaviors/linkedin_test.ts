@@ -363,6 +363,7 @@ Deno.test("list fails only when no post could be read", async () => {
   await withFetch(() => new Response("no", { status: 403 }), async () => {
     await assert.rejects(run, /No post could be read/);
   });
+  assert.equal(records.size, 0);
   await withFetch(
     (url) =>
       url.endsWith("1")
