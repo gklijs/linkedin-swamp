@@ -19,7 +19,7 @@ jobs:
         with:
           deno-version: v2.x
       - run: deno fmt --check extensions/ README.md
-      - run: deno lint --rules-exclude=no-import-prefix extensions/
+      - run: deno task lint
       - run: deno task check
       - run: deno task test
       # Every swamp command needs an account, so this is skipped without the

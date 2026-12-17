@@ -1,9 +1,17 @@
 id: e60370b9-7041-4e6c-84c3-48f969e443c8
 name: "@gklijs/linkedin-token-check"
 description: >-
-  Fails when the LinkedIn access token is inactive or expires within a week.
-  Needs a behavior named linkedin with clientId and clientSecret set.
+  Fails when the LinkedIn access token is inactive or expires within warnDays
+  (default 7). Needs a behavior named linkedin with clientId and clientSecret
+  set.
 tags: {}
+inputs:
+  properties:
+    warnDays:
+      type: integer
+      default: 7
+      description: Flag needsRenewal when the token expires within this many days
+  required: []
 jobs:
   - name: main
     description: Introspect the token and fail when renewal is due
@@ -15,7 +23,7 @@ jobs:
           modelIdOrName: linkedin
           methodName: checkTokenExpiry
           inputs:
-            warnDays: 7
+            warnDays: ${{ inputs.warnDays }}
         dependsOn: []
         weight: 0
         allowFailure: false
